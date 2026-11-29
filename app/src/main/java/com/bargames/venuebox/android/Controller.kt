@@ -83,6 +83,9 @@ class Controller(private val app: Application) {
     var labels: Map<String, String> = emptyMap()
         private set
 
+    /** Kiosk lock opened with the PIN (until the settings panel closes), across Activity instances. */
+    var kioskUnlocked = false
+
     var found: List<FoundBox> = emptyList()
         private set
     var searching = false
@@ -130,6 +133,8 @@ class Controller(private val app: Application) {
         when (m) {
             is BoxMsg.Welcome -> Log.i(TAG, "connected as ${m.deviceId}")
             is BoxMsg.Show -> if (m.screen == SCREEN_ID) showing = m
+            // A renewed screen cookie: kept with the show, so a recreated screen sets the fresh one.
+            is BoxMsg.Cookie -> if (m.screen == SCREEN_ID) showing = showing?.copy(cookie = m.cookie)
             is BoxMsg.Off -> if (m.screen == SCREEN_ID) showing = null
             is BoxMsg.Error -> Log.w(TAG, "box error ${m.code}: ${m.message}")
             is BoxMsg.Unknown -> Log.i(TAG, "ignoring box message '${m.type}'")
@@ -144,6 +149,12 @@ class Controller(private val app: Application) {
     }
 
     fun send(msg: String) = client.send(msg)
+
+    /** Debug builds: a box message given as JSON, handled like one from the box. */
+    fun debugMessage(raw: String) {
+        if (!BuildConfig.DEBUG) return
+        BoxMsg.parse(raw)?.let { handle(it) } ?: Log.w(TAG, "debug message didn't parse")
+    }
 
     // ---------------------------------------------------------------- discovery
 
@@ -271,6 +282,9 @@ class Controller(private val app: Application) {
         }
     }
 
+    /** A touchscreen (tablets, touch TVs): reported on the screen (box 0.36.0), and the kiosk lock is offered. */
+    fun hasTouch() = app.packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+
     /** The device's volume is the app's to change (not fixed, e.g. by HDMI-CEC to the TV's own). */
     fun volumeIsOurs() = !(app.getSystemService(Context.AUDIO_SERVICE) as AudioManager).isVolumeFixed
 
@@ -297,7 +311,7 @@ class Controller(private val app: Application) {
         val w = maxOf(1, m.widthPixels, pw)
         val h = maxOf(1, m.heightPixels, ph)
         val hz = Math.round(d.refreshRate).takeIf { it in 1..500 }
-        return Screen(SCREEN_ID, defaultName(), w, h, hz)
+        return Screen(SCREEN_ID, defaultName(), w, h, hz, hasTouch())
     }
 
     private fun redact(s: ClientStatus) = if (s is ClientStatus.Pairing) s.copy(code = "******") else s

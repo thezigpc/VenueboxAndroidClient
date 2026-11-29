@@ -52,11 +52,25 @@ settings panel with the back gesture or button.
   **Turn on**, then pick Venuebox as the home app (Always). It then comes back after every reboot
   and on the home button, with no other permission. **Turn off** gives the normal home screen
   back. Not offered on TVs: Google TV doesn't allow another home app.
-- **Touch mode**, for tablets and touch TVs that players use directly: settings panel → Touch mode
-  → **Turn on**. Pages can't be zoomed, taps can't leave the box's pages, and games treat the
-  screen as shared (they forget the last person). Typing uses Android's keyboard; if this
-  device's own keyboard is awkward to tap (e.g. a TV box with a touch panel), choose **Use the
-  big on-screen keyboard** to get the games' own big keys instead. Both are off by default.
+- **Touch (kiosks)**, for tablets and touch TVs that people tap, such as a check-in screen. With
+  box 0.36 or later, staff switch **Touch** on for the screen on the box's TVs page. The app
+  tells the box when the device has a touchscreen. Pages then take taps, can't be zoomed, and can't
+  leave the shown page's site; games treat the screen as shared (they forget the last person).
+  Without Touch, the screen ignores taps. Settings panel → Touch mode → **Always on here**
+  forces it on for this device. Typing uses Android's keyboard; if this device's own keyboard is
+  awkward to tap (e.g. a TV box with a touch panel), choose **Use the big on-screen keyboard**.
+- **Kiosk lock**, for touch tablets nobody should leave: settings panel → Kiosk lock → type a
+  PIN (4 to 8 digits) → **Lock with this PIN**. Venuebox becomes the home screen (it starts at
+  boot) and pins the screen. To get back to settings, hold the top-left corner for 3 seconds and
+  type the PIN; closing the panel locks again. Android asks "App is pinned" each time it pins:
+  tap **Got it**. For a lock nobody can refuse, make Venuebox the device owner on a freshly
+  reset tablet with no accounts added, before locking:
+
+  ```
+  adb shell dpm set-device-owner com.bargames.venuebox/.android.AdminReceiver
+  ```
+
+  The settings panel has **Stop being the device owner** to undo it.
 
 ## Build
 

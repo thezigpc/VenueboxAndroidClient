@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kiosk lock, full version: only used when staff make Venuebox the device owner
+     (adb shell dpm set-device-owner com.bargames.venuebox/.android.AdminReceiver).
+     It asks for no policies: the owner role alone allows silent lock task. -->
+<device-admin>
+    <uses-policies />
+</device-admin>

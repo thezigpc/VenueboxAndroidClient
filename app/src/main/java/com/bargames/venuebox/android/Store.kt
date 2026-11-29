@@ -35,10 +35,26 @@ class Config(context: Context) {
         get() = prefs.getString("name", null)
         set(v) = prefs.edit().putString("name", v).apply()
 
-    /** Touch mode (kiosk tablets, touch TVs): taps, box pages only, GameKit's shared-screen flag. */
+    /**
+     * Touch mode always on for this device (kiosk tablets, touch TVs): taps, the shown page's
+     * origin only, GameKit's shared-screen flag. Off: the box decides (show.touch, box 0.36.0).
+     */
     var touchMode: Boolean
         get() = prefs.getBoolean("touchMode", false)
         set(v) = prefs.edit().putBoolean("touchMode", v).apply()
+
+    /**
+     * Kiosk lock (touch devices, off by default): Venuebox is the home screen and the screen is
+     * pinned; staff get out by holding a corner and typing the PIN.
+     */
+    var kioskLock: Boolean
+        get() = prefs.getBoolean("kioskLock", false)
+        set(v) = prefs.edit().putBoolean("kioskLock", v).apply()
+
+    /** The kiosk-lock PIN as "salt:sha256" (see hashPin), never the PIN itself. */
+    var pinHash: String?
+        get() = prefs.getString("pinHash", null)
+        set(v) = prefs.edit().putString("pinHash", v).apply()
 
     /** In touch mode, GameKit's big on-screen keyboard instead of Android's (opt-in). */
     var bigKeyboard: Boolean

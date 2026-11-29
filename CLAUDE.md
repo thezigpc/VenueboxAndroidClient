@@ -79,11 +79,34 @@ In short: the box is at `http://<box LAN IP>:7210`.
 - Locked to landscape (`sensorLandscape`). Tablets/phones get an opt-in home-screen mode
   (`HomeMode`): the manifest's `HomeAlias` (category HOME) is disabled until staff turn it on in
   the settings panel, then Android's home-app setting opens. Hidden on TVs.
-- Touch mode (settings panel, off by default; tablets and touch TVs as kiosks): the WebView
-  takes taps and focus, taps can only navigate to the box's host or the shown page's host,
-  Enter belongs to the page, and `window.__BARGAMES_SHARED_SCREEN__ = true` is injected at
-  document start (GameKit 0.10.2: games forget the last person; onPageStarted fallback).
-  Typing uses Android's keyboard.
+- Kiosks (box 0.36.0, "Kiosks" in NATIVE-CLIENTS.md):
+  - The screen reports `touch: true` in `hello`/`screens` when the device has
+    FEATURE_TOUCHSCREEN. The Android TV emulator declares one too; real sticks usually don't.
+  - `show.cookie`: set with CookieManager (`ScreenCookie.header()`) and flushed before the page
+    loads. A `cookie` message re-sets it without a reload. Never log its value
+    (`toString` hides it).
+  - Without touch the WebView swallows touches: a TV nobody touches ignores input.
+- Touch mode = `show.touch` (staff switch Touch on for the screen on the box's TVs page), or the
+  panel's "Always on here" override (`Config.touchMode`). When it changes, the box re-sends the
+  page and the WebView is rebuilt. In touch mode:
+  - The WebView takes taps and focus, and Enter belongs to the page.
+  - Taps can only navigate within the shown page's origin (`kioskAllows`; for a data: page,
+    the box's address).
+  - `window.__BARGAMES_SHARED_SCREEN__ = true` is injected at document start (GameKit 0.10.2:
+    games forget the last person; onPageStarted fallback).
+  - Typing uses Android's keyboard.
+- Kiosk lock (touch, non-TV devices; off by default; `Config.kioskLock` + a salted PIN hash):
+  - Turns on home-screen mode and pins the screen (`startLockTask`).
+  - BACK/MENU and "no box found" don't open the panel. Staff hold the top-left corner 3 s and
+    type the PIN; the unlock is app-wide (`Controller.kioskUnlocked`), because Android may
+    bring up a fresh Home instance as the lock stops. Closing the panel locks again.
+  - Without device owner, Android asks "App is pinned" each time it pins. As device owner
+    (`adb shell dpm set-device-owner com.bargames.venuebox/.android.AdminReceiver` on a reset
+    tablet with no accounts), `AdminReceiver.prepareLock` allowlists lock task (silent,
+    LOCKED) and makes HomeAlias the persistent home. The panel can give ownership up.
+  - `HomeMode.isHome` needs the manifest's `<queries>` for HOME (Android 11+ package visibility).
+- Box keys reach the page as DOM keydown on `window` (ArrowLeft…, Enter, Escape). A page that
+  doesn't `preventDefault()` also gets WebView's focus movement between focusable elements.
   - "Use the big on-screen keyboard" (touch-mode option, off by default; for devices whose
     own keyboard is poor, like a TV box with a touch panel): also injects
     `window.__BARGAMES_KEYBOARD__ = true` (GameKit's `<OnScreenKeyboard />`), and focusing an

@@ -40,6 +40,13 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
+import com.bargames.venuebox.client.checkPin
+import com.bargames.venuebox.client.hashPin
+import com.bargames.venuebox.client.kioskAllows
+import com.bargames.venuebox.client.origin
+import com.bargames.venuebox.client.validPin
+import com.bargames.venuebox.protocol.ScreenCookie
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -127,6 +134,21 @@ class MainActivity : Activity(), ScreenUi {
     private lateinit var touchToggle: Button
     private lateinit var keyboardNote: TextView
     private lateinit var keyboardToggle: Button
+    /** Box 0.36.0: the box's show said touch (staff switched Touch on for this screen). */
+    private var boxTouch = false
+    /** Counts shows: a cookie callback only loads the page if no newer show came meanwhile. */
+    private var showGen = 0
+    /** Kiosk lock: unlocked with the PIN until the settings panel closes (app-wide: a new instance keeps it). */
+    private var unlocked: Boolean
+        get() = ctl.kioskUnlocked
+        set(v) { ctl.kioskUnlocked = v }
+    private lateinit var corner: View
+    private lateinit var lockSection: LinearLayout
+    private lateinit var lockNote: TextView
+    private lateinit var pinInput: EditText
+    private lateinit var lockToggle: Button
+    private lateinit var ownerButton: Button
+
     /** The current page came from a data: URL (loaded with base about:blank). */
     private var dataPage = false
 
@@ -161,8 +183,11 @@ class MainActivity : Activity(), ScreenUi {
         if (!BuildConfig.DEBUG || i == null) return
         i.getStringExtra("debugShow")?.let { onBoxMessage(BoxMsg.Show(SCREEN_ID, it, "native-url", "debug")) }
         i.removeExtra("debugShow")
-        if (i.hasExtra("debugCaps")) Log.i(TAG, "remote keys: ${ctl.remoteKeys()}; video: ${ctl.videoCaps?.toJson()}")
+        if (i.hasExtra("debugCaps")) Log.i(TAG, "screen: ${ctl.screen().toJson()}; remote keys: ${ctl.remoteKeys()}; video: ${ctl.videoCaps?.toJson()}")
         i.getStringExtra("debugKey")?.let { onBoxMessage(BoxMsg.Key(SCREEN_ID, it)) }
+        // A whole box message as JSON (show with touch/cookie, cookie, …), through the Controller like a real one.
+        i.getStringExtra("debugMsg")?.let { ctl.debugMessage(it) }
+        i.removeExtra("debugMsg")
         i.removeExtra("debugKey")
         val op = i.getStringExtra("debugVideo") ?: return
         i.removeExtra("debugVideo")
@@ -189,6 +214,9 @@ class MainActivity : Activity(), ScreenUi {
         super.onResume()
         immersive()
         refreshPanel()
+        // Unlocked with the PIN (Android may bring up a fresh instance as the lock stops): settings stay open.
+        if (ctl.config.kioskLock && unlocked && panel.visibility != View.VISIBLE) showPanel(true)
+        if (panel.visibility != View.VISIBLE) enforceLock()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -266,6 +294,7 @@ class MainActivity : Activity(), ScreenUi {
     private fun keepOnTop() {
         if (identifyView.visibility == View.VISIBLE) identifyView.bringToFront()
         if (panel.visibility == View.VISIBLE) panel.bringToFront()
+        if (corner.visibility == View.VISIBLE) corner.bringToFront()
     }
 
     override fun onDestroy() {
@@ -322,6 +351,7 @@ class MainActivity : Activity(), ScreenUi {
                 }
             }
             is BoxMsg.Key -> if (m.screen == SCREEN_ID) boxKey(m.key)
+            is BoxMsg.Cookie -> if (m.screen == SCREEN_ID) setCookie(m.cookie, null) // renewed: no reload
             is BoxMsg.Off -> if (m.screen == SCREEN_ID) {
                 if (video.isOpen) video.close(tell = true)
                 off()
@@ -388,10 +418,44 @@ class MainActivity : Activity(), ScreenUi {
             setState("error", "the box sent a non-web URL")
             return
         }
-        Log.i(TAG, "show ${m.title ?: ""}")
+        Log.i(TAG, "show ${m.title ?: ""}${if (m.touch) " (touch)" else ""}")
         url = m.url
         title = m.title
-        load()
+        boxTouch = m.touch
+        val gen = ++showGen
+        // Touch on or off (the box sends the same page again): a WebView built for it.
+        val go = { if (gen == showGen) if (web != null && wantTouch() != touchWeb) rebuildWeb() else load() }
+        val c = m.cookie
+        if (c != null && (scheme == "http" || scheme == "https")) setCookie(c, go) else go()
+    }
+
+    /** Touch mode: staff switched Touch on for this screen (box 0.36.0), or it's always on here. */
+    private fun wantTouch() = boxTouch || ctl.config.touchMode
+
+    /**
+     * Box 0.36.0: the screen cookie, set (and flushed) before the page loads ([then]), so the
+     * venue's apps know this is one of the box's screens. Its value is never logged.
+     */
+    private fun setCookie(c: ScreenCookie, then: (() -> Unit)?) {
+        val cm = CookieManager.getInstance()
+        var done = false
+        val finish = Runnable {
+            if (!done) {
+                done = true
+                cm.flush()
+                then?.invoke()
+            }
+        }
+        try {
+            cm.setCookie(c.url, c.header()) { ok ->
+                Log.i(TAG, "screen cookie ${if (ok) "set" else "NOT accepted"} for ${origin(c.url)}")
+                handler.post(finish)
+            }
+            handler.postDelayed(finish, 2000) // never hold the page back for long
+        } catch (e: Exception) {
+            Log.w(TAG, "screen cookie failed (${e.javaClass.simpleName})")
+            finish.run()
+        }
     }
 
     private fun off() {
@@ -438,13 +502,6 @@ class MainActivity : Activity(), ScreenUi {
         }
     }
 
-    /** The box itself (any port) or the host of the page it sent. */
-    private fun onBoxPages(target: Uri): Boolean {
-        val host = target.host?.lowercase() ?: return false
-        val box = ctl.config.box?.let { BoxAddress.host(it) }?.lowercase()?.trim('[', ']')
-        val shown = url?.let { Uri.parse(it).host }?.lowercase()
-        return host.trim('[', ']') == box || host == shown
-    }
 
     /** Touch mode changed: a fresh WebView, so the keyboard flag is there (or not) from the start. */
     private fun rebuildWeb() {
@@ -564,7 +621,7 @@ class MainActivity : Activity(), ScreenUi {
 
     // ---------------------------------------------------------------- WebView
 
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     private fun createWeb(): WebView {
         val w = WebView(this)
         w.settings.javaScriptEnabled = true
@@ -581,7 +638,7 @@ class MainActivity : Activity(), ScreenUi {
         w.settings.displayZoomControls = false
         w.settings.setSupportMultipleWindows(true)
         w.settings.javaScriptCanOpenWindowsAutomatically = false
-        val touch = ctl.config.touchMode
+        val touch = wantTouch()
         val bigKeyboard = touch && ctl.config.bigKeyboard
         touchWeb = touch
         docStartTouch = false
@@ -603,6 +660,8 @@ class MainActivity : Activity(), ScreenUi {
         // Touch mode: the page takes taps and focus (its fields use GameKit's keyboard).
         w.isFocusable = touch
         w.isFocusableInTouchMode = touch
+        // Not a kiosk: a screen nobody touches ignores taps (a stray touch on a touch TV changes nothing).
+        w.setOnTouchListener { _, _ -> !touchWeb }
         w.isLongClickable = false
         w.setOnLongClickListener { true }
         w.webViewClient = object : WebViewClient() {
@@ -611,8 +670,8 @@ class MainActivity : Activity(), ScreenUi {
                 // intent:, tel:, market: … never leave the app.
                 if (target.scheme?.lowercase() !in WEB_SCHEMES) return true
                 if (!touchWeb || !request.isForMainFrame || request.isRedirect) return false
-                // Touch mode: a tap can only go to the box's pages, not other sites.
-                if (onBoxPages(target)) return false
+                // Touch mode (a kiosk): a tap stays on the shown page's origin.
+                if (kioskAllows(target.toString(), url, ctl.config.box)) return false
                 Log.i(TAG, "touch mode: blocked a link to ${target.host}")
                 return true
             }
@@ -721,7 +780,12 @@ class MainActivity : Activity(), ScreenUi {
         is ClientStatus.NoBox -> when {
             ctl.searching -> Triple("Looking for the box…", "Searching this network.", null)
             ctl.found.count { it.url != null } > 1 -> Triple("Several boxes found", "Press BACK and choose one.", null)
-            else -> Triple("No box found yet", "Still looking. Or press BACK to type the box address.", null)
+            else -> Triple(
+                "No box found yet",
+                if (ctl.config.kioskLock) "Still looking. Staff: hold the top-left corner for settings."
+                else "Still looking. Or press BACK to type the box address.",
+                null,
+            )
         }
         is ClientStatus.Unreachable -> Triple("Can't reach the box", "${s.box}: ${s.error}. Trying again…", null)
         is ClientStatus.Pairing -> Triple("Pair this screen", "On the box: TVs page → Venuebox apps → type this code.", s.code.chunked(3).joinToString(" "))
@@ -736,13 +800,17 @@ class MainActivity : Activity(), ScreenUi {
         val code = event.keyCode
         // A video playing (panel closed): the remote drives the player; Back stops it.
         if (panel.visibility != View.VISIBLE && video.onKey(event)) return true
+        // Kiosk lock: the device's keys don't open the panel (staff hold a corner and type the PIN).
+        if (locked() && panel.visibility != View.VISIBLE &&
+            (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_SETTINGS)
+        ) return true
         if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_SETTINGS) {
             if (event.action == KeyEvent.ACTION_UP) showPanel(panel.visibility != View.VISIBLE)
             return true
         }
         // Panel closed: OK / centre also opens it (remotes without a menu key). Not in touch mode,
         // where Enter belongs to the page's fields.
-        if (panel.visibility != View.VISIBLE && !touchWeb && (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER)) {
+        if (panel.visibility != View.VISIBLE && !touchWeb && !locked() && (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER)) {
             if (event.action == KeyEvent.ACTION_UP) showPanel(true)
             return true
         }
@@ -750,6 +818,8 @@ class MainActivity : Activity(), ScreenUi {
     }
 
     private fun showPanel(on: Boolean) {
+        // Kiosk lock: only the PIN opens the panel (not keys, not "no box found").
+        if (on && locked()) return
         panel.visibility = if (on) View.VISIBLE else View.GONE
         if (on) {
             panel.bringToFront()
@@ -758,7 +828,80 @@ class MainActivity : Activity(), ScreenUi {
             firstButton.requestFocus()
         } else {
             immersive()
+            // Closing the panel locks again (after the PIN, or right after the lock was turned on).
+            unlocked = false
+            enforceLock()
         }
+    }
+
+    // ---------------------------------------------------------------- kiosk lock
+
+    /** Kiosk lock on and not opened with the PIN. */
+    private fun locked() = ctl.config.kioskLock && !unlocked
+
+    /** Locked: Venuebox is the home screen and the screen is pinned (lock task); else neither pin. */
+    private fun enforceLock() {
+        val am = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
+        val pinned = am.lockTaskModeState != android.app.ActivityManager.LOCK_TASK_MODE_NONE
+        if (locked()) {
+            if (!home.enabled) home.set(true)
+            AdminReceiver.prepareLock(this) // device owner: pinned without asking, home without a chooser
+            if (!pinned) {
+                try {
+                    startLockTask()
+                } catch (e: Exception) {
+                    Log.w(TAG, "kiosk lock: can't pin the screen (${e.javaClass.simpleName})")
+                }
+            }
+        } else if (pinned) {
+            try {
+                stopLockTask()
+            } catch (_: Exception) {
+            }
+        }
+        corner.visibility = if (locked()) View.VISIBLE else View.GONE
+        if (locked()) corner.bringToFront()
+    }
+
+    /** Held a corner for 3 s while locked: the PIN opens the settings panel (and unpins). */
+    private fun askPin() {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            hint = "PIN"
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Staff: type the PIN")
+            .setView(input)
+            .setPositiveButton("Unlock") { _, _ ->
+                if (checkPin(input.text.toString(), ctl.config.pinHash)) {
+                    Log.i(TAG, "kiosk lock: unlocked with the PIN")
+                    unlocked = true
+                    enforceLock()
+                    showPanel(true)
+                } else {
+                    Log.i(TAG, "kiosk lock: wrong PIN")
+                    android.widget.Toast.makeText(this, "Wrong PIN", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+        input.requestFocus()
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun buildCorner() {
+        val hold = Runnable { askPin() }
+        corner = View(this).apply {
+            visibility = View.GONE
+            setOnTouchListener { _, e ->
+                when (e.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> handler.postDelayed(hold, CORNER_HOLD_MS)
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> handler.removeCallbacks(hold)
+                }
+                true
+            }
+        }
+        root.addView(corner, FrameLayout.LayoutParams(dp(72), dp(72), Gravity.TOP or Gravity.START))
     }
 
     private fun refreshPanel() {
@@ -801,15 +944,35 @@ class MainActivity : Activity(), ScreenUi {
         autostartNote.setTextColor(if (canStart) 0xFFB8BCC6.toInt() else Color.WHITE)
         grantButton.visibility = if (canStart) View.GONE else View.VISIBLE
 
-        val touch = ctl.config.touchMode
-        touchNote.text = if (touch) {
-            "On: players tap the games here; taps stay on the box's pages, and games treat this " +
-                "as a shared screen (they forget the last person)."
-        } else {
-            "Off. For tablets and touch TVs used as kiosks: players tap the games, no pinch zoom, " +
-                "taps can't leave the box's pages, and games forget the last person."
+        val touch = wantTouch()
+        touchNote.text = when {
+            ctl.config.touchMode -> "Always on here: people tap the page; taps stay on the shown page's site, " +
+                "and games treat this as a shared screen (they forget the last person)."
+            boxTouch -> "On: staff switched Touch on for this screen on the box's TVs page."
+            else -> "Off: the box decides. Staff switch Touch on for this screen on the box's TVs page " +
+                "(for tablets and touch TVs used as kiosks)."
         }
-        touchToggle.text = if (touch) "Turn off" else "Turn on"
+        touchToggle.text = if (ctl.config.touchMode) "Let the box decide" else "Always on here"
+
+        lockSection.visibility = if (ctl.hasTouch() && !ctl.isTv()) View.VISIBLE else View.GONE
+        lockNote.text = if (ctl.config.kioskLock) {
+            "On: Venuebox is the home screen and the screen is pinned. To get here, hold the top-left " +
+                "corner for 3 seconds and type the PIN. It locks again when this panel closes."
+        } else {
+            "Off. For kiosk tablets: Venuebox becomes the home screen (it starts at boot) and the screen " +
+                "is pinned, so people can't leave it. Staff get out by holding the top-left corner and " +
+                "typing a PIN. Set a PIN (4 to 8 digits) to turn it on."
+        }
+        val owner = AdminReceiver.isOwner(this)
+        lockNote.append(
+            if (owner) "\nVenuebox is this device's owner: the screen is pinned without asking."
+            else "\nAndroid asks once each time it pins (staff tap Got it). For a lock nobody can refuse, " +
+                "make Venuebox the device owner on a freshly reset tablet: adb shell dpm set-device-owner " +
+                "$packageName/.android.AdminReceiver",
+        )
+        ownerButton.visibility = if (owner) View.VISIBLE else View.GONE
+        pinInput.visibility = if (ctl.config.kioskLock) View.GONE else View.VISIBLE
+        lockToggle.text = if (ctl.config.kioskLock) "Turn the lock off" else "Lock with this PIN"
         // The big keyboard is a touch-mode option: for devices whose own keyboard is poor (a TV
         // box with a touch panel gets the full-screen remote keyboard).
         keyboardNote.visibility = if (touch) View.VISIBLE else View.GONE
@@ -868,6 +1031,7 @@ class MainActivity : Activity(), ScreenUi {
 
         buildPanel()
         root.addView(panel, FrameLayout.LayoutParams(dp(640), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END))
+        buildCorner()
     }
 
     private fun buildPanel() {
@@ -935,10 +1099,10 @@ class MainActivity : Activity(), ScreenUi {
         col.addView(heading("Touch mode"))
         touchNote = note("")
         col.addView(touchNote)
-        touchToggle = button("Turn on") {
+        touchToggle = button("Always on here") {
             ctl.config.touchMode = !ctl.config.touchMode
-            Log.i(TAG, "touch mode ${if (ctl.config.touchMode) "on" else "off"}")
-            rebuildWeb()
+            Log.i(TAG, "touch mode ${if (ctl.config.touchMode) "always on" else "from the box"}")
+            if (wantTouch() != touchWeb) rebuildWeb()
             refreshPanel()
         }
         col.addView(touchToggle)
@@ -967,6 +1131,51 @@ class MainActivity : Activity(), ScreenUi {
         homeChoose = button("Choose the home app") { home.choose(this) }
         homeSection.addView(homeChoose)
         col.addView(homeSection)
+
+        lockSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        lockSection.addView(heading("Kiosk lock (touch tablets)"))
+        lockNote = note("")
+        lockSection.addView(lockNote)
+        pinInput = EditText(this).apply {
+            hint = "PIN (4 to 8 digits)"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            setSingleLine()
+            setTextColor(Color.WHITE)
+            setHintTextColor(0xFF7A808C.toInt())
+        }
+        lockSection.addView(pinInput)
+        lockToggle = button("Lock with this PIN") {
+            if (ctl.config.kioskLock) {
+                ctl.config.kioskLock = false
+                Log.i(TAG, "kiosk lock off")
+                AdminReceiver.releaseLock(this)
+                enforceLock()
+                addressMsg.text = "Kiosk lock off. (Home-screen mode stays as set above.)"
+            } else {
+                val pin = pinInput.text.toString()
+                if (!validPin(pin)) {
+                    addressMsg.text = "The PIN must be 4 to 8 digits."
+                } else {
+                    ctl.config.pinHash = hashPin(pin)
+                    ctl.config.kioskLock = true
+                    pinInput.setText("")
+                    Log.i(TAG, "kiosk lock on")
+                    if (!home.enabled) home.set(true)
+                    AdminReceiver.prepareLock(this) // device owner: home without the chooser
+                    addressMsg.text = "Kiosk lock on. It locks when this panel closes."
+                    if (!home.isHome) home.choose(this)
+                }
+            }
+            refreshPanel()
+        }
+        lockSection.addView(lockToggle)
+        ownerButton = button("Stop being the device owner") {
+            AdminReceiver.giveUpOwner(this)
+            addressMsg.text = "Venuebox is no longer the device owner."
+            refreshPanel()
+        }
+        lockSection.addView(ownerButton)
+        col.addView(lockSection)
 
         col.addView(heading("Pairing"))
         col.addView(button("Unpair (show a new code)") { ctl.unpair(); addressMsg.text = "Unpaired." })
@@ -1024,6 +1233,8 @@ class MainActivity : Activity(), ScreenUi {
         const val AMBER = 0xFFF5A82B.toInt()
         const val MAX_PREVIEW_B64 = 270_000 // ≈200 KB of JPEG
         const val CSS_WIDTH = 1920
+        /** Kiosk lock: hold the top-left corner this long for the PIN prompt. */
+        const val CORNER_HOLD_MS = 3000L
         /** Touch mode: "many people use this screen" (GameKit 0.10.2), so games forget the last person. */
         const val SHARED_SCREEN_JS = "window.__BARGAMES_SHARED_SCREEN__ = true;"
         /**

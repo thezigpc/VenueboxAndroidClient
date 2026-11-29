@@ -29,13 +29,73 @@ object Close {
 }
 
 /** One display. Android reports exactly one. id: 1-64 chars of [\w.:-]. */
-data class Screen(val id: String, val name: String, val w: Int, val h: Int, val hz: Int? = null) {
+data class Screen(
+    val id: String,
+    val name: String,
+    val w: Int,
+    val h: Int,
+    val hz: Int? = null,
+    /** Box 0.36.0: the device has a touchscreen (staff still switch Touch on for the screen). */
+    val touch: Boolean = false,
+) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("name", name)
         put("w", w)
         put("h", h)
         if (hz != null && hz > 0) put("hz", hz)
+        if (touch) put("touch", true)
+    }
+}
+
+/**
+ * Box 0.36.0: the screen cookie, set in the web view for [url] (the page's origin) before the
+ * page loads. It tells the venue's apps this is one of the box's screens. [value] is never
+ * logged (toString leaves it out).
+ */
+class ScreenCookie(
+    val url: String,
+    val name: String,
+    val value: String,
+    val path: String,
+    val httpOnly: Boolean,
+    val secure: Boolean,
+    val sameSite: String,
+    /** Unix seconds. */
+    val expires: Long,
+) {
+    /** For CookieManager.setCookie(url, …): "name=value; Path=/; Expires=…; HttpOnly; Secure; SameSite=Lax". */
+    fun header(): String = buildString {
+        append(name).append('=').append(value)
+        append("; Path=").append(path.ifEmpty { "/" })
+        if (expires > 0) {
+            append("; Expires=").append(
+                java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(
+                    java.time.Instant.ofEpochSecond(expires).atZone(java.time.ZoneOffset.UTC),
+                ),
+            )
+        }
+        if (httpOnly) append("; HttpOnly")
+        if (secure) append("; Secure")
+        append("; SameSite=").append(sameSite.ifEmpty { "Lax" })
+    }
+
+    override fun toString() = "ScreenCookie(url=$url, name=$name, value=<hidden>, expires=$expires)"
+
+    companion object {
+        /** Null unless it has an http(s) url, a name and a value. */
+        fun parse(o: JSONObject?): ScreenCookie? {
+            o ?: return null
+            val url = o.optString("url", "")
+            val name = o.optString("name", "")
+            val value = o.optString("value", "")
+            if (!(url.startsWith("http://", true) || url.startsWith("https://", true)) || name.isEmpty() || value.isEmpty()) return null
+            if (!name.matches(Regex("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")) || value.any { it == ';' || it == '\n' || it == '\r' }) return null
+            return ScreenCookie(
+                url, name, value, o.optString("path", "/"), o.optBoolean("httpOnly", true),
+                o.optBoolean("secure", false), o.optString("sameSite", "Lax"), o.optLong("expires", 0),
+            )
+        }
     }
 }
 
@@ -283,7 +343,18 @@ object ClientMsg {
 
 sealed interface BoxMsg {
     data class Welcome(val v: Int, val deviceId: String, val name: String, val labels: Map<String, String>) : BoxMsg
-    data class Show(val screen: String, val url: String, val kind: String, val title: String?) : BoxMsg
+    data class Show(
+        val screen: String,
+        val url: String,
+        val kind: String,
+        val title: String?,
+        /** Box 0.36.0: staff switched Touch on: a kiosk people tap. */
+        val touch: Boolean = false,
+        /** Box 0.36.0: set before loading [url]. */
+        val cookie: ScreenCookie? = null,
+    ) : BoxMsg
+    /** Box 0.36.0: a fresh screen cookie for what's showing: set it, don't reload. */
+    data class Cookie(val screen: String, val cookie: ScreenCookie) : BoxMsg
     data class Off(val screen: String) : BoxMsg
     data class Reload(val screen: String) : BoxMsg
     data class Identify(val screen: String, val label: String?) : BoxMsg
@@ -342,7 +413,11 @@ sealed interface BoxMsg {
                     Welcome(o.optInt("v", CLIENT_PROTOCOL), o.optString("deviceId", ""), o.optString("name", ""), labels)
                 }
                 // The box sends idle screens as an ordinary show; "idle" is tolerated as the same thing.
-                "show", "idle" -> Show(screen, o.optString("url", ""), o.optString("kind", "native-url"), o.optStringOrNull("title"))
+                "show", "idle" -> Show(
+                    screen, o.optString("url", ""), o.optString("kind", "native-url"), o.optStringOrNull("title"),
+                    o.optBoolean("touch", false), ScreenCookie.parse(o.optJSONObject("cookie")),
+                )
+                "cookie" -> ScreenCookie.parse(o.optJSONObject("cookie"))?.let { Cookie(screen, it) } ?: Unknown(type)
                 "off" -> Off(screen)
                 "reload" -> Reload(screen)
                 "identify" -> Identify(screen, o.optStringOrNull("label"))
