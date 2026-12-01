@@ -375,9 +375,11 @@ class MainActivity : Activity(), ScreenUi {
             else -> null
         }
         if (volume != null) {
-            if (ctl.volumeIsOurs()) {
-                (getSystemService(AUDIO_SERVICE) as AudioManager).adjustStreamVolume(AudioManager.STREAM_MUSIC, volume, AudioManager.FLAG_SHOW_UI)
-            }
+            // The device's own volume, for pages and videos alike. Where the TV owns it (fixed
+            // volume over HDMI), Android passes the change on to the TV by CEC where it can.
+            (getSystemService(AUDIO_SERVICE) as AudioManager).adjustStreamVolume(AudioManager.STREAM_MUSIC, volume, AudioManager.FLAG_SHOW_UI)
+            handler.removeCallbacks(reportVolume)
+            handler.postDelayed(reportVolume, 300)
             return
         }
         val code = when (key) {
@@ -549,7 +551,21 @@ class MainActivity : Activity(), ScreenUi {
     private fun reportState(force: Boolean = false) {
         if (!force && !ctl.client.connected) return
         val u = url
-        ctl.send(ClientMsg.state(SCREEN_ID, u ?: "", if (u == null) "off" else state, detail))
+        ctl.send(ClientMsg.state(SCREEN_ID, u ?: "", if (u == null) "off" else state, detail ?: volumeDetail))
+    }
+
+    /** "Volume 8/15" once the box's remote changed it (only where the volume is the app's own). */
+    private var volumeDetail: String? = null
+
+    private val reportVolume = Runnable {
+        if (!ctl.volumeIsOurs()) return@Runnable
+        val am = getSystemService(AUDIO_SERVICE) as AudioManager
+        val s = AudioManager.STREAM_MUSIC
+        val v = if (am.isStreamMute(s)) "Muted" else "Volume ${am.getStreamVolume(s)}/${am.getStreamMaxVolume(s)}"
+        if (v != volumeDetail) {
+            volumeDetail = v
+            reportState()
+        }
     }
 
     // ---------------------------------------------------------------- previews

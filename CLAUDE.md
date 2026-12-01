@@ -63,9 +63,11 @@ In short: the box is at `http://<box LAN IP>:7210`.
   - Down (or Captions) opens the "Audio & subtitles" menu.
   - A track not in the stream, or media Next/Previous, sends `video-remote`.
 
-  Remote keys (`hello.keys`, `Controller.remoteKeys`): arrows, Select, Back, plus volume when
-  `AudioManager.isVolumeFixed` is false. `key` drives the player while a video plays,
-  otherwise the WebView (Select = Enter, Back = Escape).
+  Remote keys (`hello.keys`, `Controller.remoteKeys`): arrows, Select, Back, VolumeUp/Down/Mute.
+  Volume always goes to `adjustStreamVolume(STREAM_MUSIC, …, FLAG_SHOW_UI)` (on a fixed-volume
+  stick Android forwards it to the TV over CEC where it can); where the volume isn't fixed, the
+  level goes out as `state.detail` ("Volume 8/15" / "Muted"). Other keys drive the player while
+  a video plays, otherwise the WebView (Select = Enter, Back = Escape).
 
   **The link and poster carry the media server's key:** never log, store or report them.
   Media3's logging is off, there's no EventLogger, `BoxMsg.Video.toString` hides them, and

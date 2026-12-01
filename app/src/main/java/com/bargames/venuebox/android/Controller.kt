@@ -290,11 +290,11 @@ class Controller(private val app: Application) {
 
     /**
      * Box 0.29.0: the box remote's keys this screen takes as "key" messages: the arrows, Select
-     * and Back (the page, or the video player's menu), and volume where it's the app's to change.
+     * and Back (the page, or the video player's menu), and volume (the device's own; on a stick
+     * whose volume the TV owns, Android passes it to the TV over HDMI-CEC where it can).
      * Play/Rev/Fwd aren't declared: the box turns them into video ops while a video plays.
      */
-    fun remoteKeys() = listOf("Up", "Down", "Left", "Right", "Select", "Back") +
-        (if (volumeIsOurs()) listOf("VolumeUp", "VolumeDown", "VolumeMute") else emptyList())
+    fun remoteKeys() = listOf("Up", "Down", "Left", "Right", "Select", "Back", "VolumeUp", "VolumeDown", "VolumeMute")
 
     fun isTv() = app.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
 

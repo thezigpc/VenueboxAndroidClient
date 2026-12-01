@@ -38,7 +38,8 @@ support them), so the media server only converts what's needed. On the remote: *
 play/pause pauses and resumes, **left** jumps back 10 s, **right** forward 30 s, **Back** stops,
 **down** opens **Audio & subtitles** (box 0.29+), and next/previous ask the app for the next or
 previous video. The box's TVs page also has a remote for the screen; its arrows, OK and Back work
-in the player and on game pages, and its volume keys where the device controls its own volume.
+in the player and on game pages, and its volume keys change the device's volume (on a stick whose
+volume the TV controls, Android passes them to the TV over HDMI-CEC where the TV allows it).
 
 ## Tablets and phones
 
