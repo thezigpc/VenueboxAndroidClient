@@ -124,6 +124,34 @@ class OverlaysTest {
     }
 
     @Test
+    fun remainingWinsOverAWrongUntil() {
+        val now = 1_800_000_000_000L
+        // The device clock is off: until says it ended last year, the box says 600 s are left.
+        val a = BoxMsg.parse("""{"type":"announcement","screen":"main","text":"x","until":"2025-01-01T00:00:00Z","remaining":600}""", now) as BoxMsg.Announcement
+        assertEquals(now + 600_000, a.until)
+        assertTrue(a.live(now + 599_999))
+        assertFalse(a.live(now + 600_000))
+        // The page script ends it at the same time.
+        assertEquals(now + 600_000, announcementData(a, now)!!.getLong("until"))
+        // Fractions of a second count.
+        assertEquals(now + 1500, (BoxMsg.parse("""{"type":"announcement","screen":"main","text":"x","remaining":1.5}""", now) as BoxMsg.Announcement).until)
+    }
+
+    @Test
+    fun remainingZeroTakesItDownAndBadRemainingFallsBackToUntil() {
+        val now = 1_800_000_000_000L
+        val zero = BoxMsg.parse("""{"type":"announcement","screen":"main","text":"x","remaining":0}""", now) as BoxMsg.Announcement
+        assertFalse(zero.live(now))
+        assertNull(announcementData(zero, now))
+        for (bad in listOf("-5", "\"600\"", "null")) {
+            val a = BoxMsg.parse("""{"type":"announcement","screen":"main","text":"x","until":"2026-12-03T21:00:00Z","remaining":$bad}""", now) as BoxMsg.Announcement
+            assertEquals("remaining $bad", isoMillis("2026-12-03T21:00:00Z"), a.until)
+        }
+        // Neither: up until cleared.
+        assertNull((BoxMsg.parse("""{"type":"announcement","screen":"main","text":"x"}""", now) as BoxMsg.Announcement).until)
+    }
+
+    @Test
     fun clearedOrPastAnnouncementsComeDown() {
         val until = isoMillis("2026-12-03T21:00:00Z")!!
         val a = announcement("""{"type":"announcement","screen":"main","text":"x","until":"2026-12-03T21:00:00Z"}""")

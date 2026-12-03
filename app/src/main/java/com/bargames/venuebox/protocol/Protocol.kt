@@ -363,6 +363,20 @@ private val HEX_COLOR = Regex("^#[0-9a-fA-F]{3,8}$")
 /** A `#` hex colour (as the box's own script accepts), or null. */
 fun hexColor(s: String?): String? = s?.takeIf { HEX_COLOR.matches(it) }
 
+/**
+ * When an announcement ends (epoch ms), or null for "until cleared". Box 0.47.1's `remaining`
+ * (seconds left when sent, >= 0; 0 = take it down) wins over `until`, which needs this
+ * device's clock to be right.
+ */
+fun announcementEnd(o: JSONObject, now: Long): Long? {
+    val r = o.opt("remaining")
+    if (r is Number) {
+        val s = r.toDouble()
+        if (!s.isNaN() && s >= 0) return now + Math.round(minOf(s, 1e9) * 1000)
+    }
+    return isoMillis(o.optStringOrNull("until"))
+}
+
 /** An ISO time ("2026-12-03T21:00:00.000Z", or with an offset) as epoch ms; null when it isn't one. */
 fun isoMillis(s: String?): Long? {
     if (s.isNullOrBlank()) return null
@@ -463,8 +477,11 @@ sealed interface BoxMsg {
     data class Unknown(val type: String) : BoxMsg
 
     companion object {
-        /** Null for anything that isn't a JSON object with a string "type". */
-        fun parse(raw: String): BoxMsg? {
+        /**
+         * Null for anything that isn't a JSON object with a string "type". [now] turns an
+         * announcement's `remaining` (box 0.47.1: seconds left when sent) into its end time.
+         */
+        fun parse(raw: String, now: Long = System.currentTimeMillis()): BoxMsg? {
             val o = try {
                 JSONObject(raw)
             } catch (_: Exception) {
@@ -522,7 +539,7 @@ sealed interface BoxMsg {
                         screen,
                         o.optStringOrNull("text"),
                         o.optString("position", "") == "bottom",
-                        isoMillis(o.optStringOrNull("until")),
+                        announcementEnd(o, now),
                         hexColor(colors?.optStringOrNull("background")),
                         hexColor(colors?.optStringOrNull("text")),
                         o.optBoolean("clear", false),
