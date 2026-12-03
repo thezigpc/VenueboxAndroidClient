@@ -128,7 +128,12 @@ In short: the box is at `http://<box LAN IP>:7210`.
     clear, at its end (`announcementEnd`) and on off, never on welcome or a disconnect (the box
     clears it after welcome if needed). The end is `remaining` (box 0.47.1, seconds left) when
     given, else `until`. Only `#` hex colours are taken.
-  - Both sit in the WebView, so a full-screen video covers them. Test with `--es debugMsg '<json>'`.
+  - Over a video (box 0.48.0, `hello.announcementsOverVideo`): the page copy stays drawn under the
+    player, and a native TextView bar (`placeAnnouncement`, same size/colours via
+    `announcementBarMetrics`/`cssColor`) shows above the player while `video.isOpen`. The
+    player calls `onViews` when its views come or go; a bottom bar sets `video.bottomInset` so
+    its info bar sits above. No focus, no input. Captions stay in the page (never over a video).
+  - Test with `--es debugMsg '<json>'`.
 - Address fallback: the settings panel always offers "type the box address" (host or
   host:port). The emulator sits behind NAT and can't see mDNS; some venue networks block it.
 - Sideloaded APK, no Play Store. Signed with the debug key for now: an APK built on another

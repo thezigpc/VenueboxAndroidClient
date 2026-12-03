@@ -109,6 +109,7 @@ class Controller(private val app: Application) {
         override fun keys() = remoteKeys()
         override fun captions() = true
         override fun announcements() = true
+        override fun announcementsOverVideo() = true
         override fun onStatus(s: ClientStatus) = main.post {
             if (s !is ClientStatus.Connected) Log.i(TAG, "status: ${redact(s)}")
             if (s is ClientStatus.Connected) {

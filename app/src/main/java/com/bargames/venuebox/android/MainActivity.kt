@@ -41,7 +41,13 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
+import com.bargames.venuebox.client.ANNOUNCEMENT_BACKGROUND
+import com.bargames.venuebox.client.ANNOUNCEMENT_TEXT
+import com.bargames.venuebox.client.AnnouncementPlace
 import com.bargames.venuebox.client.CAPTION_FADE_MS
+import com.bargames.venuebox.client.announcementBarMetrics
+import com.bargames.venuebox.client.announcementPlace
+import com.bargames.venuebox.client.cssColor
 import com.bargames.venuebox.client.announcementScript
 import com.bargames.venuebox.client.captionScript
 import com.bargames.venuebox.client.checkPin
@@ -107,7 +113,7 @@ class MainActivity : Activity(), ScreenUi {
     private lateinit var grantButton: Button
     private val home by lazy { HomeMode(this) }
     /** Box 0.28.0 "video": full screen over the page, which keeps running underneath. */
-    private val video by lazy { VideoPlayer(this, root, ctl.http, scope, ::sendVideo) }
+    private val video by lazy { VideoPlayer(this, root, ctl.http, scope, ::sendVideo).also { it.onViews = ::onVideoViews } }
     private lateinit var homeSection: LinearLayout
     private lateinit var homeNote: TextView
     private lateinit var homeToggle: Button
@@ -512,6 +518,62 @@ class MainActivity : Activity(), ScreenUi {
         val a = ctl.announcement?.takeIf { it.live(now) }
         a?.until?.let { handler.postDelayed(announcementEnd, it - now + 50) }
         overlayPage()?.evaluateJavascript(announcementScript(a, now), null)
+        placeAnnouncement()
+    }
+
+    /** Box 0.48.0: the announcement above a playing video (the page's copy is under the video). */
+    private var annBar: TextView? = null
+
+    /**
+     * Shows the native bar while a video is open and an announcement is up; hides it otherwise
+     * (the page's bar, drawn all along, is then what shows). Same look as the page's bar. It
+     * takes no focus or input, and leaves the player alone.
+     */
+    private fun placeAnnouncement() {
+        val now = System.currentTimeMillis()
+        val a = ctl.announcement
+        if (a == null || announcementPlace(a, now, video.isOpen) != AnnouncementPlace.OVER_VIDEO) {
+            annBar?.visibility = View.GONE
+            video.bottomInset = 0
+            return
+        }
+        val bar = annBar ?: TextView(this).apply {
+            isFocusable = false
+            isFocusableInTouchMode = false
+            isClickable = false
+            gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            visibility = View.GONE
+        }.also {
+            annBar = it
+            root.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        val m = announcementBarMetrics(root.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels)
+        if (bar.textSize != m.textPx) bar.setTextSize(TypedValue.COMPLEX_UNIT_PX, m.textPx)
+        if (bar.paddingTop != m.padV || bar.paddingLeft != m.padH) bar.setPadding(m.padH, m.padV, m.padH, m.padV)
+        bar.setLineSpacing(0f, 1.07f) // ≈ the page's line-height 1.25
+        bar.setBackgroundColor(cssColor(a.background) ?: cssColor(ANNOUNCEMENT_BACKGROUND)!!)
+        bar.setTextColor(cssColor(a.textColor) ?: cssColor(ANNOUNCEMENT_TEXT)!!)
+        if (bar.text.toString() != a.text) bar.text = a.text
+        val lp = bar.layoutParams as FrameLayout.LayoutParams
+        val g = if (a.bottom) Gravity.BOTTOM else Gravity.TOP
+        if (lp.gravity != g) {
+            lp.gravity = g
+            bar.layoutParams = lp
+        }
+        if (bar.visibility != View.VISIBLE) {
+            // Over the player's views (a menu opened later may go over it); the panel stays on top.
+            bar.visibility = View.VISIBLE
+            bar.bringToFront()
+            keepOnTop()
+        }
+        if (a.bottom) bar.post { if (bar.visibility == View.VISIBLE) video.bottomInset = bar.height } else video.bottomInset = 0
+    }
+
+    /** The player's views came or went: the bar moves above them, or back to the page. */
+    private fun onVideoViews() {
+        annBar?.visibility = View.GONE // shown again (and brought to the front) if still due
+        placeAnnouncement()
     }
 
     /** A new page has no bars: draw what's up again. */

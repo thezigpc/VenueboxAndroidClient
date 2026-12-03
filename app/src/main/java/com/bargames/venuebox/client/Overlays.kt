@@ -101,3 +101,40 @@ if(a.bottom){h.style.setProperty("--bargames-announcement-bottom",el.offsetHeigh
 clearTimeout(window.__bgTvAnnT);if(a.until)window.__bgTvAnnT=setTimeout(off,Math.max(0,a.until-Date.now()));
 })(${jsData(data)})"""
 }
+
+// ---------------------------------------------------------------- over a video (box 0.48.0)
+
+/** Where the announcement shows. The page copy is always drawn; it's under a playing video. */
+enum class AnnouncementPlace {
+    /** Nothing to show. */
+    NONE,
+    /** In the page (the page script's bar). */
+    PAGE,
+    /** A native bar above the video player (the page copy stays underneath, ready for when it ends). */
+    OVER_VIDEO,
+}
+
+fun announcementPlace(a: BoxMsg.Announcement?, now: Long, videoOpen: Boolean): AnnouncementPlace = when {
+    a == null || !a.live(now) -> AnnouncementPlace.NONE
+    videoOpen -> AnnouncementPlace.OVER_VIDEO
+    else -> AnnouncementPlace.PAGE
+}
+
+/** A CSS `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa` colour as Android's ARGB int; null if it isn't one. */
+fun cssColor(hex: String?): Int? {
+    if (hex == null || !hex.startsWith("#")) return null
+    var h = hex.substring(1)
+    if (h.length == 3 || h.length == 4) h = h.map { "$it$it" }.joinToString("")
+    if (h.length != 6 && h.length != 8) return null
+    val v = h.toLongOrNull(16) ?: return null
+    return if (h.length == 6) (0xFF000000L or v).toInt() else ((v and 0xFF) shl 24 or (v shr 8)).toInt()
+}
+
+/** The native bar's size, matching the page's (1920 CSS px wide): text clamp(20px, 2.6vw, 60px), padding .45em 4vw. */
+data class BarMetrics(val textPx: Float, val padV: Int, val padH: Int)
+
+fun announcementBarMetrics(widthPx: Int): BarMetrics {
+    val css = widthPx / 1920f
+    val text = (widthPx * 0.026f).coerceIn(20f * css, 60f * css)
+    return BarMetrics(text, Math.round(text * 0.45f), Math.round(widthPx * 0.04f))
+}

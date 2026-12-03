@@ -228,6 +228,8 @@ object ClientMsg {
         captions: Boolean = false,
         /** Box 0.47.0: draws announcements aimed at this screen ("announcement"). */
         announcements: Boolean = false,
+        /** Box 0.48.0: draws them above its video player too (only with [announcements]). */
+        announcementsOverVideo: Boolean = false,
     ): String = JSONObject().apply {
         put("type", "hello")
         put("v", CLIENT_PROTOCOL)
@@ -240,6 +242,7 @@ object ClientMsg {
         if (k.isNotEmpty()) put("keys", JSONArray(k))
         if (captions) put("captions", true)
         if (announcements) put("announcements", true)
+        if (announcements && announcementsOverVideo) put("announcementsOverVideo", true)
     }.toString()
 
     /** Asked on the device for something only the app can do (next episode, a track not in this stream). */

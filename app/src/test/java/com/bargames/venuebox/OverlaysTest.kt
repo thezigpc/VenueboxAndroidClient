@@ -1,6 +1,10 @@
 package com.bargames.venuebox
 
+import com.bargames.venuebox.client.AnnouncementPlace
+import com.bargames.venuebox.client.announcementBarMetrics
 import com.bargames.venuebox.client.announcementData
+import com.bargames.venuebox.client.announcementPlace
+import com.bargames.venuebox.client.cssColor
 import com.bargames.venuebox.client.announcementScript
 import com.bargames.venuebox.client.captionFrame
 import com.bargames.venuebox.client.captionScript
@@ -33,6 +37,51 @@ class OverlaysTest {
         val off = JSONObject(ClientMsg.hello("tok", dev, screens))
         assertFalse(off.has("captions"))
         assertFalse(off.has("announcements"))
+    }
+
+    @Test
+    fun helloSaysOverVideoOnlyWithAnnouncements() {
+        val dev = DeviceInfo("TV", "androidtv", null, null)
+        val screens = listOf(Screen("main", "TV", 1920, 1080))
+        val both = JSONObject(ClientMsg.hello("tok", dev, screens, announcements = true, announcementsOverVideo = true))
+        assertTrue(both.getBoolean("announcementsOverVideo"))
+        assertFalse(JSONObject(ClientMsg.hello("tok", dev, screens, announcementsOverVideo = true)).has("announcementsOverVideo"))
+        assertFalse(JSONObject(ClientMsg.hello("tok", dev, screens, announcements = true)).has("announcementsOverVideo"))
+    }
+
+    @Test
+    fun theBarGoesAboveTheVideoOnlyWhileOneIsOpen() {
+        val now = 1_800_000_000_000L
+        val up = BoxMsg.parse("""{"type":"announcement","screen":"main","text":"x","remaining":60}""", now) as BoxMsg.Announcement
+        val cleared = BoxMsg.parse("""{"type":"announcement","screen":"main","clear":true}""", now) as BoxMsg.Announcement
+        assertEquals(AnnouncementPlace.PAGE, announcementPlace(up, now, videoOpen = false))
+        assertEquals(AnnouncementPlace.OVER_VIDEO, announcementPlace(up, now, videoOpen = true))
+        // Its end time passes during the video: gone from both.
+        assertEquals(AnnouncementPlace.NONE, announcementPlace(up, now + 60_000, videoOpen = true))
+        assertEquals(AnnouncementPlace.NONE, announcementPlace(cleared, now, videoOpen = true))
+        assertEquals(AnnouncementPlace.NONE, announcementPlace(null, now, videoOpen = true))
+        assertEquals(AnnouncementPlace.NONE, announcementPlace(null, now, videoOpen = false))
+    }
+
+    @Test
+    fun cssColoursBecomeAndroidColours() {
+        assertEquals(0xFF101528.toInt(), cssColor("#101528"))
+        assertEquals(0xFFF2B33D.toInt(), cssColor("#F2B33D"))
+        assertEquals(0xFF112233.toInt(), cssColor("#123"))
+        assertEquals(0x80112233.toInt(), cssColor("#11223380")) // CSS alpha is last
+        assertEquals(0x44112233.toInt(), cssColor("#1234"))
+        assertNull(cssColor("#12345"))
+        assertNull(cssColor("red"))
+        assertNull(cssColor(null))
+    }
+
+    @Test
+    fun theNativeBarIsSizedLikeThePageBar() {
+        val hd = announcementBarMetrics(1920)
+        assertEquals(49.92f, hd.textPx, 0.01f) // 2.6vw of 1920
+        assertEquals(22, hd.padV) // .45em
+        assertEquals(77, hd.padH) // 4vw
+        assertEquals(99.84f, announcementBarMetrics(3840).textPx, 0.01f) // the same share of a 4K panel
     }
 
     @Test

@@ -121,6 +121,17 @@ class VideoPlayer(
 
     val isOpen get() = view != null
 
+    /** The player's views came or went (box 0.48.0: the announcement bar moves above them). */
+    var onViews: (() -> Unit)? = null
+
+    /** Room kept at the bottom (a bottom announcement over the video): the info bar sits above it. */
+    var bottomInset = 0
+        set(v) {
+            if (field == v) return
+            field = v
+            overlay?.let { o -> (o.layoutParams as? FrameLayout.LayoutParams)?.let { it.bottomMargin = v; o.layoutParams = it } }
+        }
+
     /** The video's own surface (for previews: the window copy doesn't include it). */
     val surface: SurfaceView? get() = view?.videoSurfaceView as? SurfaceView
 
@@ -273,6 +284,7 @@ class VideoPlayer(
         wantAudio = null
         wantSub = null
         if (wasOpen) {
+            onViews?.invoke()
             Log.i(TAG, "video: closed")
             if (tell) send(ClientMsg.videoState(SCREEN_ID, VideoState.STOPPED, pos, dur, tracks = lastOn))
             told = VideoState.STOPPED
@@ -653,9 +665,10 @@ class VideoPlayer(
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             visibility = View.GONE
         }.also {
-            root.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+            root.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply { bottomMargin = bottomInset })
         }
         showOverlay()
+        onViews?.invoke()
     }
 
     /** The poster from the media server, while the first frame loads. Failures are silent. */

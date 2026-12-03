@@ -46,8 +46,8 @@ volume the TV controls, Android passes them to the TV over HDMI-CEC where the TV
 With box 0.40 or later, live captions (for example a host's mic, through Venuebox Captions) show
 in a bar at the bottom of the screen, as on the box's own TVs. With box 0.47 or later, an
 announcement staff aim at this screen shows as a bar at the top (or bottom) until it's taken
-down or its time is up, even as the screen moves to other pages. Neither shows over a video
-playing full screen.
+down or its time is up, even as the screen moves to other pages. With box 0.48 or later it also
+shows over a video playing full screen; captions never do.
 
 ## Tablets and phones
 
