@@ -35,6 +35,7 @@ class BoxClientTest {
     private val tokens = MemTokens()
     private var boxUrl: String? = null
     @Volatile private var caps: VideoCaps? = null
+    @Volatile private var bars = false
     private lateinit var client: BoxClient
 
     private val timing = Timing(backoffMinMs = 50, backoffMaxMs = 200, replacedRetryMs = 60_000, requestTimeoutMs = 2000, pingMs = 5000)
@@ -50,6 +51,8 @@ class BoxClientTest {
             override fun device() = DeviceInfo("Bar TV", "androidtv", "Test Stick", "0.1.0")
             override fun screens() = listOf(Screen("main", "Bar TV", 1920, 1080, 60))
             override fun video() = caps
+            override fun captions() = bars
+            override fun announcements() = bars
             override fun onStatus(s: ClientStatus) {
                 statuses.add(s)
             }
@@ -216,11 +219,38 @@ class BoxClientTest {
     }
 
     @Test
+    fun captionsAndAnnouncementsAreDeclaredInHelloAndArrive() {
+        bars = true
+        tokens.set("tok-1")
+        client.restart()
+        await("connected") { client.current is ClientStatus.Connected }
+        val hello = box.hellos().single()
+        assertTrue(hello.getBoolean("captions"))
+        assertTrue(hello.getBoolean("announcements"))
+
+        val ws = box.sockets.last()
+        ws.send("""{"type":"caption","screen":"main","lines":["B 12","O 71"],"partial":"N 4","style":{"caps":true,"size":"large"}}""")
+        ws.send("""{"type":"announcement","screen":"main","text":"Bingo at 9","position":"bottom","until":"2099-01-01T21:00:00.000Z","colors":{"background":"#f2b33d","text":"#111111"}}""")
+        ws.send("""{"type":"announcement","screen":"main","clear":true}""")
+        await("three messages") { messages.count { it is BoxMsg.Caption || it is BoxMsg.Announcement } == 3 }
+        val c = messages.first { it is BoxMsg.Caption } as BoxMsg.Caption
+        assertEquals(listOf("B 12", "O 71"), c.lines)
+        assertEquals("N 4", c.partial)
+        val (shown, cleared) = messages.filterIsInstance<BoxMsg.Announcement>()
+        assertTrue(shown.bottom)
+        assertTrue(shown.live(System.currentTimeMillis()))
+        assertTrue(cleared.clear)
+        assertTrue(!cleared.live(System.currentTimeMillis()))
+    }
+
+    @Test
     fun noPlayerMeansNoVideoInHello() {
         tokens.set("tok-1")
         client.restart()
         await("connected") { client.current is ClientStatus.Connected }
         assertTrue(!box.hellos().single().has("video"))
+        assertTrue(!box.hellos().single().has("captions"))
+        assertTrue(!box.hellos().single().has("announcements"))
     }
 
     @Test

@@ -63,6 +63,10 @@ interface BoxClientDeps {
     fun video(): VideoCaps? = null
     /** Box 0.29.0: remote keys taken as "key" messages (see CLIENT_KEYS). */
     fun keys(): List<String> = emptyList()
+    /** Box 0.40.0: the screen draws live captions. */
+    fun captions(): Boolean = false
+    /** Box 0.47.0: the screen draws announcements aimed at it. */
+    fun announcements(): Boolean = false
     fun onStatus(s: ClientStatus)
     fun onMessage(m: BoxMsg)
     fun log(msg: String) {}
@@ -336,7 +340,7 @@ class BoxClient(
         }
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                webSocket.send(ClientMsg.hello(token, d.device(), d.screens(), d.video(), d.keys()))
+                webSocket.send(ClientMsg.hello(token, d.device(), d.screens(), d.video(), d.keys(), d.captions(), d.announcements()))
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {

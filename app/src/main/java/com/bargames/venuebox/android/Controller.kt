@@ -79,6 +79,13 @@ class Controller(private val app: Application) {
     var showing: BoxMsg.Show? = null
         private set
 
+    /**
+     * Box 0.47.0: the announcement aimed at our screen (drawn again on every page, and by a
+     * recreated Activity); null when cleared, past its `until`, or off.
+     */
+    var announcement: BoxMsg.Announcement? = null
+        private set
+
     /** Labels from welcome: the name the box shows for each screen. */
     var labels: Map<String, String> = emptyMap()
         private set
@@ -100,6 +107,8 @@ class Controller(private val app: Application) {
         override fun screens() = listOf(screen())
         override fun video() = videoCaps
         override fun keys() = remoteKeys()
+        override fun captions() = true
+        override fun announcements() = true
         override fun onStatus(s: ClientStatus) = main.post {
             if (s !is ClientStatus.Connected) Log.i(TAG, "status: ${redact(s)}")
             if (s is ClientStatus.Connected) {
@@ -135,7 +144,11 @@ class Controller(private val app: Application) {
             is BoxMsg.Show -> if (m.screen == SCREEN_ID) showing = m
             // A renewed screen cookie: kept with the show, so a recreated screen sets the fresh one.
             is BoxMsg.Cookie -> if (m.screen == SCREEN_ID) showing = showing?.copy(cookie = m.cookie)
-            is BoxMsg.Off -> if (m.screen == SCREEN_ID) showing = null
+            is BoxMsg.Off -> if (m.screen == SCREEN_ID) {
+                showing = null
+                announcement = null
+            }
+            is BoxMsg.Announcement -> if (m.screen == SCREEN_ID) announcement = m.takeIf { it.live(System.currentTimeMillis()) }
             is BoxMsg.Error -> Log.w(TAG, "box error ${m.code}: ${m.message}")
             is BoxMsg.Unknown -> Log.i(TAG, "ignoring box message '${m.type}'")
             is BoxMsg.Video -> if (ui == null) {

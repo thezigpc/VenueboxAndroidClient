@@ -224,6 +224,10 @@ object ClientMsg {
         screens: List<Screen>,
         video: VideoCaps? = null,
         keys: List<String> = emptyList(),
+        /** Box 0.40.0: draws live captions ("caption"). */
+        captions: Boolean = false,
+        /** Box 0.47.0: draws announcements aimed at this screen ("announcement"). */
+        announcements: Boolean = false,
     ): String = JSONObject().apply {
         put("type", "hello")
         put("v", CLIENT_PROTOCOL)
@@ -234,6 +238,8 @@ object ClientMsg {
         if (video != null) put("video", video.toJson())
         val k = CLIENT_KEYS.filter { it in keys }
         if (k.isNotEmpty()) put("keys", JSONArray(k))
+        if (captions) put("captions", true)
+        if (announcements) put("announcements", true)
     }.toString()
 
     /** Asked on the device for something only the app can do (next episode, a track not in this stream). */
@@ -341,6 +347,36 @@ object ClientMsg {
 
 // ---------------------------------------------------------------- box → client
 
+/** Box 0.42.0: the venue's caption style. [size]: "small", "medium" or "large" (null: medium). */
+data class CaptionStyle(val caps: Boolean = false, val size: String? = null) {
+    companion object {
+        fun parse(o: JSONObject?): CaptionStyle? {
+            if (o == null) return null
+            val size = o.optStringOrNull("size")?.takeIf { it in setOf("small", "medium", "large") }
+            return CaptionStyle(o.optBoolean("caps", false), size)
+        }
+    }
+}
+
+private val HEX_COLOR = Regex("^#[0-9a-fA-F]{3,8}$")
+
+/** A `#` hex colour (as the box's own script accepts), or null. */
+fun hexColor(s: String?): String? = s?.takeIf { HEX_COLOR.matches(it) }
+
+/** An ISO time ("2026-12-03T21:00:00.000Z", or with an offset) as epoch ms; null when it isn't one. */
+fun isoMillis(s: String?): Long? {
+    if (s.isNullOrBlank()) return null
+    return try {
+        java.time.OffsetDateTime.parse(s).toInstant().toEpochMilli()
+    } catch (_: Exception) {
+        try {
+            java.time.Instant.parse(s).toEpochMilli()
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
+
 sealed interface BoxMsg {
     data class Welcome(val v: Int, val deviceId: String, val name: String, val labels: Map<String, String>) : BoxMsg
     data class Show(
@@ -387,6 +423,42 @@ sealed interface BoxMsg {
     }
     /** Box 0.29.0: a key from the box's remote for this screen (one of [CLIENT_KEYS] it declared). */
     data class Key(val screen: String, val key: String) : BoxMsg
+    /**
+     * Box 0.40.0: live captions for this screen; each message is the whole state. [clear], or
+     * no lines and no partial, takes the bar down. Never log or store the text (toString hides it).
+     */
+    class Caption(
+        val screen: String,
+        val lines: List<String>,
+        val partial: String? = null,
+        val clear: Boolean = false,
+        /** Box 0.42.0: the venue's caption style. */
+        val style: CaptionStyle? = null,
+    ) : BoxMsg {
+        /** Nothing to draw: the bar comes down. */
+        val empty get() = clear || (lines.isEmpty() && partial.isNullOrEmpty())
+        override fun toString() = "Caption(screen=$screen, lines=${lines.size}, partial=${partial != null}, clear=$clear, style=$style)"
+    }
+    /**
+     * Box 0.47.0: an announcement staff aimed at this screen (each message is the whole state),
+     * or [clear] to take it down. Never log the text (toString hides it).
+     */
+    class Announcement(
+        val screen: String,
+        val text: String? = null,
+        val bottom: Boolean = false,
+        /** When it comes down by itself (epoch ms); null: until cleared. */
+        val until: Long? = null,
+        /** `#` hex colours only; null: the default. */
+        val background: String? = null,
+        val textColor: String? = null,
+        val clear: Boolean = false,
+    ) : BoxMsg {
+        /** Something to draw at [now]: not cleared, has text, not past [until]. */
+        fun live(now: Long) = !clear && !text.isNullOrEmpty() && (until == null || until > now)
+        override fun toString() = "Announcement(screen=$screen, clear=$clear, bottom=$bottom, until=$until, " +
+            "background=$background, textColor=$textColor, text=${if (text == null) "none" else "<hidden>"})"
+    }
     /** Anything this version doesn't know (e.g. a future "settings"): ignored. */
     data class Unknown(val type: String) : BoxMsg
 
@@ -437,6 +509,25 @@ sealed interface BoxMsg {
                     o.optStringOrNull("id"),
                 )
                 "key" -> Key(screen, o.optString("key", ""))
+                "caption" -> Caption(
+                    screen,
+                    o.optJSONArray("lines")?.let { a -> (0 until a.length()).mapNotNull { a.opt(it) as? String } } ?: emptyList(),
+                    o.optStringOrNull("partial"),
+                    o.optBoolean("clear", false),
+                    CaptionStyle.parse(o.optJSONObject("style")),
+                )
+                "announcement" -> {
+                    val colors = o.optJSONObject("colors")
+                    Announcement(
+                        screen,
+                        o.optStringOrNull("text"),
+                        o.optString("position", "") == "bottom",
+                        isoMillis(o.optStringOrNull("until")),
+                        hexColor(colors?.optStringOrNull("background")),
+                        hexColor(colors?.optStringOrNull("text")),
+                        o.optBoolean("clear", false),
+                    )
+                }
                 else -> Unknown(type)
             }
         }

@@ -116,6 +116,17 @@ In short: the box is at `http://<box LAN IP>:7210`.
     bridge that exists only in this case).
   - Touch mode off: nothing is injected. Pop-ups (window.open, target=_blank) are always
     dropped; zoom is always off. Test a page's keyboard with `?bg_keyboard=1`.
+- Captions and announcements (`hello.captions` box 0.40.0, `hello.announcements` box 0.47.0;
+  `client/Overlays.kt`): the box's own page scripts (`captionScript`, `announcementScript` in
+  venueplay's apps/broker/src), ported and run with evaluateJavascript. Never log the text
+  (`toString` hides it).
+  - `caption`: each message is the whole state. Every page gets the `bargames:caption` event;
+    the bar is drawn only without `<html data-bargames-captions="place">`. It comes down on
+    clear/empty/off and 8 s after the last message (`captionFade`).
+  - `announcement`: kept in `Controller.announcement` (so a recreated Activity has it) and drawn
+    again after every page load (onPageCommitVisible + onPageFinished). It comes down on
+    clear, at `until` (`announcementEnd`) and on off. Only `#` hex colours are taken.
+  - Both sit in the WebView, so a full-screen video covers them. Test with `--es debugMsg '<json>'`.
 - Address fallback: the settings panel always offers "type the box address" (host or
   host:port). The emulator sits behind NAT and can't see mDNS; some venue networks block it.
 - Sideloaded APK, no Play Store. Signed with the debug key for now: an APK built on another

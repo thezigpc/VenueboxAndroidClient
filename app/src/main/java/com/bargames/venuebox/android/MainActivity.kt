@@ -41,6 +41,9 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
+import com.bargames.venuebox.client.CAPTION_FADE_MS
+import com.bargames.venuebox.client.announcementScript
+import com.bargames.venuebox.client.captionScript
 import com.bargames.venuebox.client.checkPin
 import com.bargames.venuebox.client.hashPin
 import com.bargames.venuebox.client.kioskAllows
@@ -119,6 +122,15 @@ class MainActivity : Activity(), ScreenUi {
     private var state = "off"
     private var detail: String? = null
     private val retry = Runnable { if (url != null) load() }
+    /** Box 0.40.0: the live caption on screen (null: none). Never logged or stored. */
+    private var caption: BoxMsg.Caption? = null
+    /** The caption bar comes down 8 s after the last caption message. */
+    private val captionFade = Runnable {
+        caption = null
+        drawCaption()
+    }
+    /** Box 0.47.0: the announcement's `until` passed (the box may not send a clear). */
+    private val announcementEnd = Runnable { drawAnnouncement() }
     private val hideIdentify = Runnable { identifyView.visibility = View.GONE }
     private var panelShownForNoBox = false
     /** The 1920-px viewport is injected at document start (else after load, see [viewportJs]). */
@@ -354,8 +366,12 @@ class MainActivity : Activity(), ScreenUi {
             is BoxMsg.Cookie -> if (m.screen == SCREEN_ID) setCookie(m.cookie, null) // renewed: no reload
             is BoxMsg.Off -> if (m.screen == SCREEN_ID) {
                 if (video.isOpen) video.close(tell = true)
+                setCaption(null)
                 off()
+                drawAnnouncement() // the Controller dropped it
             }
+            is BoxMsg.Caption -> if (m.screen == SCREEN_ID) setCaption(m)
+            is BoxMsg.Announcement -> if (m.screen == SCREEN_ID) drawAnnouncement() // the Controller keeps it
             is BoxMsg.Reload -> if (m.screen == SCREEN_ID) reload()
             is BoxMsg.Identify -> if (m.screen == SCREEN_ID) identify(m.label)
             is BoxMsg.PreviewRequest -> if (m.screen == SCREEN_ID) preview(m.requestId)
@@ -470,6 +486,38 @@ class MainActivity : Activity(), ScreenUi {
         web?.loadUrl("about:blank")
         renderStatus()
         setState("off")
+    }
+
+    // ---------------------------------------------------------------- captions, announcements
+
+    /** A caption message (each is the whole state); null or empty takes the bar down. */
+    private fun setCaption(m: BoxMsg.Caption?) {
+        handler.removeCallbacks(captionFade)
+        caption = m?.takeIf { !it.empty }
+        if (caption != null) handler.postDelayed(captionFade, CAPTION_FADE_MS)
+        drawCaption()
+    }
+
+    /** The page the bars go on (not the status page, not a failed load). */
+    private fun overlayPage(): WebView? = web?.takeIf { url != null && !failed }
+
+    private fun drawCaption() {
+        overlayPage()?.evaluateJavascript(captionScript(caption, System.currentTimeMillis()), null)
+    }
+
+    /** Draws the Controller's announcement (or takes it down); drawing the same one again changes nothing. */
+    private fun drawAnnouncement() {
+        handler.removeCallbacks(announcementEnd)
+        val now = System.currentTimeMillis()
+        val a = ctl.announcement?.takeIf { it.live(now) }
+        a?.until?.let { handler.postDelayed(announcementEnd, it - now + 50) }
+        overlayPage()?.evaluateJavascript(announcementScript(a, now), null)
+    }
+
+    /** A new page has no bars: draw what's up again. */
+    private fun redrawOverlays() {
+        if (ctl.announcement != null) drawAnnouncement()
+        if (caption != null) drawCaption()
     }
 
     private fun reload() {
@@ -694,6 +742,7 @@ class MainActivity : Activity(), ScreenUi {
 
             override fun onPageCommitVisible(view: WebView, pageUrl: String?) {
                 if (!docStartViewport && !ours(pageUrl)) view.evaluateJavascript(viewportJs(), null)
+                if (!ours(pageUrl) && view === web) redrawOverlays()
             }
 
             override fun onPageStarted(view: WebView, pageUrl: String?, favicon: Bitmap?) {
@@ -705,6 +754,7 @@ class MainActivity : Activity(), ScreenUi {
                 if (ours(pageUrl) || url == null || failed) return
                 if (!docStartViewport) view.evaluateJavascript(viewportJs(), null)
                 view.evaluateJavascript(HIDE_CURSOR_JS, null)
+                if (view === web) redrawOverlays()
                 view.evaluateJavascript(METRICS_JS) { Log.i(TAG, "page metrics: $it") }
                 setState("playing")
             }
